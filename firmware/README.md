@@ -28,8 +28,33 @@ The upstream commit is `83baa7ddeea4cbd59a9e8c7ff25347042573a8a5`. For a fresh b
 
 ## Custom compression and ESP32 storage
 
-This source package contains the host and its existing compression client. The corresponding custom ESP32 and Marlin firmware source is needed before distributing the custom firmware builds here. If you already have that matching firmware pair installed, the host uses its existing `SPAWN1` handshake. Standard ESP3D can provide transparent serial communication while the custom builds are being prepared for release.
+The [v0.1.0 firmware downloads](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.0) include the matching ESP3D 3.1.3 and Marlin builds, their corresponding source, and SHA-256 checksums. Use `firmware: "spawn1"` in the host's printer configuration to enable the compressed transfer controls.
 
-The original ESP32 OTA application image was built for a classic ESP32-D0WD rev 3.0 with 4 MB flash, Arduino ESP32 3.0.4, two 1.25 MiB OTA slots and UART2 at 500000 baud. Treat those as reference details for that build. The application-only image requires its matching bootloader and partition table. A blank ESP32 requires the full USB installation layout for the exact release.
+### ESP32 USB install and OTA update
 
-The ESP32 card functions additionally require firmware exposing the host's storage API and a wired, supported reader. See [the compression guide](../docs/compression.md) for compatibility by operating mode.
+The custom ESP32 build targets a **classic ESP32-D0WD 4 MB** board with GPIO16/GPIO17 available. It uses Arduino ESP32 3.0.4, two 1.25 MiB OTA slots, UART2 at 500000 baud, and TCP port 8888 by default.
+
+- **Fresh USB install**. Power off the printer and disconnect its UART before connecting the ESP32 to USB. Use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32/) with the merged `esp32-spawn1-4mb-usb.bin` at offset `0x0`. Confirm the board and serial port. The merged image installs the bootloader, partition table, OTA data and application.
+
+  ```sh
+  python -m esptool --chip esp32 --port YOUR_PORT write_flash 0x0 esp32-spawn1-4mb-usb.bin
+  ```
+
+- **Existing matching installation**. Upload `esp3d-spawn1-ota.bin` through ESP3D's firmware updater only when its `spawn_4mb.csv` layout already matches. Keep the printer and its transfers idle. Wait for the ESP32 to restart before reconnecting.
+- **Web UI**. Install the Marlin package from [ESP3D Web UI v3.1.0](https://github.com/luc-github/ESP3D-WEBUI/releases/tag/v3.1.0). Upload `index.html.gz` to the ESP32 flash filesystem root from the maintenance page (`/?forcefallback=yes`). Set your own Wi-Fi settings. The storage page is embedded in the custom firmware and is available at `/spawn-storage` with the optional SPI card connected.
+
+To build the custom firmware yourself, extract `esp3d-spawn1-source.zip` and run `pio run -e esp32dev` in its source root. The source contains `spawn_4mb.csv`, the custom transfer and storage code, and the embedded storage page generator. Use the [pinout and SD guide](../docs/hardware-and-firmware.md) to verify your hardware before flashing. The raw TCP socket and ESP32 card API belong on a trusted LAN.
+
+### Marlin on the included SKR 3 H723 printer
+
+The included Marlin image and configuration are for the **Spawn I3 reference printer with a BTT SKR 3 V3.0 STM32H723VGT6 mainboard**, dual Z with a BLTouch probe, TMC2209 drivers, and a 195 × 200 × 185 mm configured print envelope. The build uses `STM32H723VG_btt`, application address `0x08020000`, and the TFT/LCD card slot for printing. It keeps Marlin thermal protection enabled.
+
+1. Compare your board, MCU, wiring, probe, heaters, sensors, drivers and mechanics with the reference. Back up your currently working firmware, configuration and EEPROM report.
+2. For a matching reference machine, copy `marlin-skr3-h723-spawn-i3.bin` to the root of a FAT32 microSD as `firmware.bin`. Use the **mainboard's** update slot with the printer powered off. Power it on and check for `FIRMWARE.CUR` after the update. The separate TFT card is the reference printer's G-code storage.
+3. Confirm `M115` and room-temperature readings. Validate saved EEPROM values before using motion or heaters. Recheck probe and endstop behavior, home with the bed clear, calibrate Z offset, and measure a fresh mesh as appropriate. A firmware update does not replace printer calibration.
+
+### Build a configuration for a different Marlin printer
+
+Extract `marlin-spawn1-source.zip`. It contains the custom Marlin source and complete reference `Marlin/Configuration.h` and `Marlin/Configuration_adv.h`. Start from a working configuration for your exact hardware. Port its machine-specific settings into the supplied source and check the config version before compiling. The reference setup uses `SERIAL_PORT 1` for the TFT and `SERIAL_PORT_2 3` for the ESP. Use the UART assigned to your actual header. The ESP and Marlin must agree on baud rate.
+
+Keep `SDSUPPORT`, the correct `SDCARD_CONNECTION`, and the binary transfer options enabled for the compressed SD feature. The custom reference enables `BINARY_FILE_TRANSFER`, `BINARY_FILE_TRANSFER_DEFLATE`, and uses 1024-byte transfer packets with DEFLATE and Heatshrink 14/4 support. Those options are implemented in the supplied custom source. Select the documented PlatformIO environment for your board. Build the reference with `pio run -e STM32H723VG_btt`. Follow the actual board's flash procedure and verify it using the [hardware and SD guide](../docs/hardware-and-firmware.md).

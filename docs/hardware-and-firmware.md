@@ -21,6 +21,10 @@ Use 3.3 V UART signals at the ESP32. If the controller UART signals use a higher
 
 For example, a supported classic ESP32-WROOM development board can assign UART2 RX to GPIO16 and TX to GPIO17 when those pins are available and configured explicitly in ESP3D. Some boards reserve these pins for PSRAM or other peripherals. Use the actual ESP firmware's pin settings. On the controller end, follow the matching manufacturer reference. [Example SKR 3 board documentation](https://github.com/bigtreetech/SKR-3)
 
+### Included SKR 3 H723 setup
+
+The included custom pair uses UART3 on the SKR 3 V3.0 Wi-Fi header and UART2 on the ESP32. On the SKR 3 header, BTT labels the pins from the perspective of the ESP module. Connect PD8, labeled **ESP-RX**, to ESP32 GPIO16. Connect PD9, labeled **ESP-TX**, to GPIO17. Connect the grounds. The TFT retains its separate UART1. Both printer links use 500000 baud in the reference configuration. [SKR 3 pinout](https://github.com/bigtreetech/SKR-3)
+
 ## 3. Configure Marlin for your printer
 
 Build from the original working configuration or a configuration matching your exact printer, MCU and mainboard. Back up `Configuration.h`, `Configuration_adv.h`, a working firmware image, and your current `M503` output first. Preserve the board environment, axis directions, endstops, steps, thermistors, heater limits, probe and motor-driver settings.
@@ -49,6 +53,10 @@ Build with the documented PlatformIO environment for your board, then flash usin
 **Printer card.** Insert a writable card compatible with the Marlin mainboard or display configured as its reader. FAT32 is a common starting point for modern printer cards. Check your board's documentation and back up any existing files before formatting. Use a simple filename such as `WAIT.GCO` for the initial no-motion test. `M20` should list the file. The host's binary upload generates a unique 8.3 filename.
 
 **Optional ESP32 card.** Connect a reader supported by the exact ESP32 firmware build. For an SPI reader, match the firmware's configured SCK, MOSI, MISO and CS pins to the module. Connect ground and use the supply and signal voltages documented for that module. For SDIO, follow the board's SDIO pinout and pull-up requirements. Use a reader and pins separate from the printer's card. Never wire both controllers to drive an ordinary breakout simultaneously. Mount the card and check a file listing before uploading. The dashboard shows this card only when the compatible storage endpoint responds.
+
+The included custom firmware assigns **GPIO27 to CS**, **GPIO18 to SCK**, **GPIO23 to MOSI**, and **GPIO19 to MISO**. Use common ground and 3.3 V SPI signals. Only connect a 5 V supply to a reader rated for 5 V input with 3.3 V-compatible SPI. Otherwise use the supply specified by the reader.
+
+![ESP32 SPI microSD wiring for the included custom firmware](esp32-microsd-wiring.png)
 
 ## 6. Troubleshoot
 

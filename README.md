@@ -2,6 +2,8 @@
 
 Run a Marlin 3D printer over your local network using an ESP32 UART bridge and a Python host. Upload G-code from a browser or OrcaSlicer, monitor the printer, and run jobs from the printer's SD card. Matching custom firmware adds compressed transfers, buffered live printing, and a separate ESP32 SD-card workflow.
 
+[Download the host and firmware](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.0) · [Wiring and SD setup](docs/hardware-and-firmware.md) · [Firmware and printer configuration](firmware/README.md)
+
 ```text
 OrcaSlicer or browser  ->  Python host  ->  ESP32 over Wi-Fi  ->  Marlin over UART
                                             |                        |
@@ -17,7 +19,7 @@ OrcaSlicer or browser  ->  Python host  ->  ESP32 over Wi-Fi  ->  Marlin over UA
 | Compressed upload to printer SD and buffered live printing | A matching custom ESP32 build implementing the `SPAWN1` protocol. Printer SD upload also needs a Marlin build with the matching binary-transfer decoder |
 | Upload, list, download, delete or print from an ESP32 card | Separate SPI/SDIO reader and a custom ESP32 build exposing the storage API |
 
-Start with the standard ESP3D setup if you are building a new bridge. The standard build supports the serial console and printer-side SD operations. Set `"firmware": "spawn1"` only if you already have the matching custom bridge. The [firmware guide](firmware/README.md) identifies the additional firmware required for each compressed mode.
+For the included SKR 3 H723 and classic ESP32 pair, use the custom firmware and `config/printer.spawn1.example.json`. For other printers, start with the correct Marlin configuration for your hardware. Standard ESP3D supports the serial console and printer-side SD operations. The [firmware guide](firmware/README.md) explains how to retain your printer settings and enable the compatible transfer features.
 
 ## Quick start
 
