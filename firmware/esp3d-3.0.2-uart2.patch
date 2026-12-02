@@ -1,0 +1,17 @@
+diff --git a/esp3d/configuration.h b/esp3d/configuration.h
+index 99a0e7c..a79c2b4 100644
+--- a/esp3d/configuration.h
++++ b/esp3d/configuration.h
+@@ -74 +74,4 @@
+-#define ESP_SERIAL_OUTPUT USE_SERIAL_0
++#define ESP_SERIAL_OUTPUT USE_SERIAL_2
++// Reference wiring for classic ESP32-WROOM dev boards with GPIO 16/17 available.
++#define ESP_RX_PIN 16
++#define ESP_TX_PIN 17
+@@ -111 +114 @@
+-#define DEFAULT_FW UNKNOWN_FW
++#define DEFAULT_FW MARLIN
+@@ -708 +711 @@
+-#endif  //_CONFIGURATION_H
+\ No newline at end of file
++#endif  //_CONFIGURATION_H

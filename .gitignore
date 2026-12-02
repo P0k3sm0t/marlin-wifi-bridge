@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pio/
+.pioenvs/
+.piolibdeps/
+.venv/
+/config/printer.json
+/config/data/
+/data/
+access-key.txt
+camera.json
+reconnect
+*.log
+*.gcode
+*.gco
+*.bin

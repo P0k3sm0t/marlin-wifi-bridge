@@ -1,0 +1,8 @@
+{
+  "printer_name": "Workshop Marlin printer",
+  "bridge": "socket://192.0.2.20:8888",
+  "firmware": "standard",
+  "listen": "127.0.0.1",
+  "port": 5055,
+  "data": "data"
+}

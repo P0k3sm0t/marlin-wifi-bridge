@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marlin WiFi Bridge</title>
+  <link rel="stylesheet" href="/style.css?v=live-video">
+  <script src="/app.js?v=esp-card-routing" defer></script>
+  <script src="/settings.js?v=tapo-camera" defer></script>
+  <script src="/camera-player.js?v=1" defer></script>
+  <script src="/camera.js?v=live-video" defer></script>
+  <script src="/timelapse.js?v=media-files" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <a class="brand" href="#dashboard"><span class="mark" aria-hidden="true">M</span>Marlin WiFi Bridge</a>
+      <nav aria-label="Printer tools" id="navigation" hidden>
+        <a href="#dashboard" aria-current="page">Workspace</a>
+        <a href="#eeprom">EEPROM</a>
+        <a href="#mesh">Bed mesh</a>
+        <a href="#timelapse">Timelapse</a>
+        <a href="#settings">Settings</a>
+        <a id="esp3d-link" hidden target="_blank" rel="noopener noreferrer">ESP3D ↗</a>
+      </nav>
+      <div class="connection"><span id="connection-label" class="status">Connecting…</span><button id="connect" disabled>Connect</button></div>
+    </div>
+  </header>
+  <section id="login-panel" class="panel login-panel" hidden>
+    <h1>Sign in to Marlin WiFi Bridge</h1>
+    <form id="login-form">
+      <label>Access key <input name="key" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in</button>
+    </form>
+    <p class="muted" id="login-error" role="status"></p>
+  </section>
+  <main id="workspace" hidden>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="dashboard" class="page">
+      <div class="page-heading"><h1 id="printer-name">Marlin printer</h1></div>
+      <div class="workspace-grid">
+        <section class="panel print-panel" aria-labelledby="job-heading">
+          <div class="section-heading">
+            <h2 id="job-heading">Job status</h2>
+            <div class="actions job-actions">
+              <button id="pause-job" hidden>Pause</button>
+              <button id="color-job" hidden>Color Change</button>
+              <button id="start-job" class="primary" hidden>Start</button>
+              <button id="cancel" class="danger" hidden>Cancel print</button>
+            </div>
+          </div>
+          <div class="job-heading">
+            <div><p class="muted" id="job-mode"></p><h3 id="job-name">No active job</h3></div>
+            <strong id="job-progress" hidden></strong>
+          </div>
+          <progress id="progress-bar" value="0" max="100" aria-label="Job progress" hidden></progress>
+          <p id="job-state" class="muted"></p>
+          <div class="stats" id="job-stats"></div>
+        </section>
+        <section class="panel camera-panel" aria-labelledby="camera-heading">
+          <div class="section-heading">
+            <h2 id="camera-heading">Printer camera</h2>
+            <div class="actions">
+              <a id="camera-popout" class="file-link quiet" href="/viewer.html" target="_blank" rel="noopener" hidden>Pop out</a>
+              <button id="camera-toggle" type="button" class="quiet" hidden>Pause feed</button>
+            </div>
+          </div>
+          <div class="camera-frame">
+            <video id="camera-video" aria-label="Live view of the printer" muted playsinline hidden></video>
+            <img id="camera-image" alt="Live view of the printer" hidden>
+            <div id="camera-placeholder" class="camera-placeholder">
+              <p id="camera-status" role="status">Loading camera settings…</p>
+              <a class="file-link" href="#settings">Camera settings</a>
+            </div>
+          </div>
+        </section>
+        <section class="panel climate-panel" aria-labelledby="temperature-heading">
+          <div class="section-heading"><h2 id="temperature-heading">Temperature &amp; fan</h2><small id="temperature-note"></small></div>
+          <div id="temperature" class="temperature"></div>
+          <fieldset class="climate-controls" id="climate-controls" disabled>
+            <form data-set="M104"><label>Hotend target <span class="input-unit"><input name="target" type="number" min="0" max="260" value="205" required><span>°C</span></span></label><button aria-label="Set hotend target">Set</button></form>
+            <form data-set="M140"><label>Bed target <span class="input-unit"><input name="target" type="number" min="0" max="110" value="65" required><span>°C</span></span></label><button aria-label="Set bed target">Set</button></form>
+            <form data-set="M106"><label>Part fan <span class="input-unit"><input name="target" type="number" min="0" max="100" value="100" required><span>%</span></span></label><button aria-label="Set part fan speed">Set</button></form>
+            <button id="cooldown" class="quiet">Cool down</button>
+          </fieldset>
+        </section>
+        <section id="files" class="panel files-panel" aria-labelledby="files-heading">
+          <div class="section-heading"><h2 id="files-heading">Files</h2><button id="refresh-files" class="quiet">Refresh</button></div>
+          <div id="drop-zone" class="drop-zone">
+            <span class="upload-mark" aria-hidden="true">↑</span>
+            <div><strong>Add G-code</strong><small>Drop a file here or browse</small></div>
+            <button id="browse-file">Browse…</button>
+            <input type="file" id="upload-file" accept=".gcode,.gco,.g" hidden>
+          </div>
+          <div class="files-tools">
+            <div class="segments" aria-label="File location">
+              <button id="view-server" type="button" aria-pressed="true">Server</button>
+              <button id="view-sd" type="button" aria-pressed="false">Printer SD</button>
+              <button id="view-esp" type="button" aria-pressed="false" aria-describedby="esp-sd-availability" disabled>ESP32 Storage</button>
+            </div>
+            <input id="file-search" type="search" aria-label="Search files" placeholder="Search files">
+          </div>
+          <div class="file-list-heading"><span id="file-count"></span><span>Est. print time</span><span>Size</span></div>
+          <div id="file-list" class="file-list" aria-label="G-code files"></div>
+          <div id="file-actions" class="file-actions">
+            <div class="selection"><strong id="selection-name">Select a file</strong><small id="selection-detail"></small></div>
+            <div class="actions file-buttons">
+              <button id="save-file" hidden>Save to server</button>
+              <button id="binary-file" disabled>Binary to SD</button>
+              <button id="live-file" class="primary" disabled>Live print</button>
+              <button id="esp-sd-file" aria-describedby="esp-sd-availability" disabled>Print via ESP32 SD</button>
+              <button id="upload-esp-file" aria-describedby="esp-sd-availability" disabled>Upload to ESP32</button>
+              <button id="print-sd-file" class="primary" hidden>Print from SD</button>
+              <button id="print-esp-file" class="primary" hidden>Print from ESP32 card</button>
+              <button id="copy-esp-file" hidden>Copy to printer SD</button>
+              <a id="download-file" class="file-link quiet" hidden>Download</a>
+              <button id="delete-file" class="quiet" hidden>Delete</button>
+              <button id="clear-file" class="quiet" hidden>Clear</button>
+            </div>
+            <small id="esp-sd-availability">ESP32 SD card unavailable.</small>
+            <p id="file-feedback" class="muted" role="status" hidden></p>
+          </div>
+        </section>
+        <section id="controls" class="panel controls-panel" aria-labelledby="controls-heading">
+          <div class="section-heading"><h2 id="controls-heading">Controls</h2><small class="muted" id="position-note"></small></div>
+          <div class="coordinates" aria-label="Printer position in millimeters">
+            <div><span>X</span><strong id="position-x">—</strong></div>
+            <div><span>Y</span><strong id="position-y">—</strong></div>
+            <div><span>Z</span><strong id="position-z">—</strong></div>
+          </div>
+          <fieldset id="motion-controls" disabled>
+            <div class="jog-toolbar">
+              <h3>Jog</h3>
+              <fieldset class="step-picker"><legend class="visually-hidden">Movement step</legend>
+                <label><input type="radio" name="jog-step" value="0.1"><span>0.1</span></label>
+                <label><input type="radio" name="jog-step" value="1"><span>1</span></label>
+                <label><input type="radio" name="jog-step" value="10" checked><span>10</span></label>
+                <label><input type="radio" name="jog-step" value="25"><span>25</span></label><span class="unit">mm</span>
+              </fieldset>
+            </div>
+            <div class="jog-grid">
+              <div class="xy-pad" aria-label="XY jog controls">
+                <button class="pad-yminus" data-jog="Y-" aria-label="Jog Y minus">↑ <small>Y−</small></button>
+                <button class="pad-xminus" data-jog="X-" aria-label="Jog X minus">← <small>X−</small></button>
+                <button class="pad-center" data-gcode="G28" aria-label="Home all axes">⌂ <small>Home</small></button>
+                <button class="pad-xplus" data-jog="X+" aria-label="Jog X plus">→ <small>X+</small></button>
+                <button class="pad-yplus" data-jog="Y+" aria-label="Jog Y plus">↓ <small>Y+</small></button>
+              </div>
+              <div class="z-pad" aria-label="Z jog controls">
+                <button data-jog="Z+" aria-label="Jog Z plus">↑ <small>Z+</small></button>
+                <span aria-hidden="true">Z</span>
+                <button data-jog="Z-" aria-label="Jog Z minus">↓ <small>Z−</small></button>
+              </div>
+            </div>
+            <div class="home-actions">
+              <button data-gcode="G28 X">Home X</button>
+              <button data-gcode="G28 Y">Home Y</button>
+              <button data-gcode="G28 Z">Home Z</button>
+              <button class="quiet" data-gcode="M84">Motors off</button>
+            </div>
+            <details class="extra-controls">
+              <summary>Extruder, speed &amp; flow</summary>
+              <div class="extra-grid">
+                <div class="extruder-actions"><label>Extruder <select id="extruder-step" aria-label="Extruder step"><option>1</option><option selected>5</option><option>10</option></select> mm</label>
+                  <div class="actions"><button data-extrude="1">Extrude</button><button data-extrude="-1">Retract</button></div>
+                  <small id="extruder-hint">Heat the hotend to at least 170 °C.</small>
+                </div>
+                <form data-set="M220"><label>Speed <span class="input-unit"><input name="target" type="number" min="10" max="200" value="100" required><span>%</span></span></label><button aria-label="Set speed override">Set</button></form>
+                <form data-set="M221"><label>Flow <span class="input-unit"><input name="target" type="number" min="10" max="200" value="100" required><span>%</span></span></label><button aria-label="Set flow override">Set</button></form>
+              </div>
+            </details>
+          </fieldset>
+          <fieldset id="filament-controls" class="control-row" disabled>
+            <div class="section-heading"><h3>Filament</h3><small id="filament-status" role="status"></small></div>
+            <div class="actions">
+              <label for="filament-distance">Distance (mm)</label>
+              <input id="filament-distance" type="number" min="0.1" max="1500" step="0.1" placeholder="Marlin default">
+              <button data-filament="load" type="button">Load</button>
+              <button data-filament="unload" type="button">Unload</button>
+            </div>
+          </fieldset>
+          <fieldset id="babystep-controls" class="control-row" disabled>
+            <div class="section-heading"><h3>Z babystep</h3><small id="babystep-note">Temporary Z adjustment</small></div>
+            <div class="actions">
+              <label>Step <select id="babystep-size" aria-label="Z babystep size">
+                <option value="0.01">0.01 mm</option><option value="0.025" selected>0.025 mm</option><option value="0.05">0.05 mm</option>
+              </select></label>
+              <button data-babystep="-1" aria-label="Babystep Z down">Z− Down</button>
+              <button data-babystep="1" aria-label="Babystep Z up">Z+ Up</button>
+            </div>
+          </fieldset>
+        </section>
+        <section id="terminal" class="panel terminal" aria-labelledby="terminal-heading">
+          <div class="section-heading"><h2 id="terminal-heading">Terminal</h2><label class="poll-toggle"><input id="poll-lines" type="checkbox"> Show polling</label></div>
+          <pre id="terminal-lines" aria-label="Printer serial messages" tabindex="0"></pre>
+          <form id="terminal-form"><input name="line" aria-label="G-code command" placeholder="Enter G-code" autocomplete="off" required data-idle disabled><button type="submit" class="primary" data-idle disabled>Send</button></form>
+        </section>
+      </div>
+    </section>
+    <section id="eeprom" class="page" hidden>
+      <div class="page-heading"><h1>EEPROM</h1><button data-query="eeprom" data-idle disabled>Read settings</button></div>
+      <form id="eeprom-form">
+        <div class="panel settings-toolbar">
+          <label for="eeprom-search" class="visually-hidden">Find a Marlin setting</label>
+          <input id="eeprom-search" type="search" placeholder="Find a setting or G-code">
+          <div class="actions">
+            <button id="apply-eeprom" type="submit" class="primary" disabled>Apply edits</button>
+            <button id="save-eeprom" type="button" disabled>Save to EEPROM</button>
+            <button id="reload-eeprom" type="button" data-idle disabled>Reload saved settings</button>
+          </div>
+        </div>
+        <p id="eeprom-status" class="muted settings-note" role="status">Read settings from Marlin to edit them.</p>
+        <div id="eeprom-fields" class="settings-grid"></div>
+      </form>
+    </section>
+    <section id="mesh" class="page" hidden>
+      <div class="page-heading"><h1>Bed mesh</h1><div class="actions"><button data-query="mesh" data-idle disabled>Read mesh</button><button id="probe" class="primary" data-idle disabled>Probe bed</button></div></div>
+      <section class="panel settings-toolbar" aria-labelledby="z-align-heading">
+        <div>
+          <h2 id="z-align-heading">Z alignment</h2>
+          <small id="z-align-result" role="status">Aligns the two Z motors before probing a new mesh.</small>
+        </div>
+        <div class="actions">
+          <small>Target accuracy <strong id="z-align-target">—</strong></small>
+          <button id="z-align" data-idle type="button" aria-label="Z Align" disabled>Z Align</button>
+        </div>
+      </section>
+      <p id="mesh-status" class="muted settings-note" role="status">Read the current mesh from Marlin.</p>
+      <div id="mesh-layout" class="mesh-layout" hidden>
+        <section class="panel mesh-view" aria-labelledby="surface-heading">
+          <div class="section-heading"><h2 id="surface-heading">3D surface</h2><small>Height exaggerated</small></div>
+          <canvas id="mesh-surface" role="img" aria-label="3D view of the bed mesh. Select a point in the adjacent height map."></canvas>
+          <div id="mesh-metrics" class="mesh-metrics"></div>
+        </section>
+        <section class="panel mesh-edit" aria-labelledby="height-map-heading">
+          <div class="section-heading"><h2 id="height-map-heading">Height map</h2><small id="mesh-range"></small></div>
+          <div class="map-axis"><span>Back · Y+</span><span>X+ →</span></div>
+          <div id="mesh-grid" class="mesh-grid" aria-label="Bed mesh points in millimeters"></div>
+          <div class="map-axis"><span>Front · Y−</span><span>Millimeters</span></div>
+          <div class="mesh-legend" aria-hidden="true"><span>Low</span><span class="mesh-gradient"></span><span>High</span></div>
+          <div class="mesh-point">
+            <p><strong id="mesh-selected">Select a point</strong><small id="mesh-original"></small></p>
+            <label for="mesh-z">Height (mm)<input id="mesh-z" type="number" step="0.00001" min="-10" max="10" required disabled></label>
+          </div>
+          <div class="actions">
+            <button id="mesh-apply" type="button" class="primary" disabled>Apply edits</button>
+            <button id="mesh-save" type="button" disabled>Save to EEPROM</button>
+            <button id="mesh-reset" type="button" class="quiet" disabled>Reset edits</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section id="timelapse" class="page" hidden>
+      <div class="page-heading"><h1>Timelapse</h1><a class="file-link" href="#settings">Settings</a></div>
+      <div class="timelapse-layout">
+        <section class="panel" aria-labelledby="recordings-title">
+          <div class="section-heading"><h2 id="recordings-title">Recordings</h2><button id="timelapse-refresh" type="button">Refresh</button></div>
+          <p id="timelapse-status" class="muted" role="status">Loading recordings…</p>
+          <div id="timelapse-library" class="recordings"></div>
+        </section>
+        <section class="panel" aria-labelledby="preview-title">
+          <div class="section-heading"><h2 id="preview-title">Preview</h2></div>
+          <p id="timelapse-empty" class="muted">Select a recording to preview.</p>
+          <video id="timelapse-player" controls playsinline preload="metadata" hidden></video>
+          <div id="timelapse-actions" class="actions" hidden>
+            <a id="timelapse-popout" class="file-link" target="_blank" rel="noopener">Pop out</a>
+            <a id="timelapse-download" class="file-link" download>Download MP4</a>
+            <button id="timelapse-delete" type="button" class="danger">Delete recording</button>
+          </div>
+          <p id="timelapse-action-status" class="muted" role="status"></p>
+        </section>
+      </div>
+    </section>
+    <section id="settings" class="page" hidden>
+      <div class="page-heading"><h1>Settings</h1></div>
+      <div class="preferences-grid">
+      <section class="panel camera-settings" aria-labelledby="camera-settings-heading">
+        <div class="section-heading"><h2 id="camera-settings-heading">Printer camera</h2></div>
+        <p class="muted">In the Tapo app, open the camera’s settings, then <strong>Advanced Settings → Camera Account</strong>. Use that local camera account below.</p>
+        <form id="camera-form">
+          <fieldset id="camera-fields" class="camera-fields" disabled>
+            <label>Camera IP address <input name="host" placeholder="192.168.1.60" autocomplete="off" required></label>
+            <label>Feed quality <select name="quality"><option value="standard">Standard</option><option value="high">High</option></select></label>
+            <label>Camera username <input name="username" autocomplete="off" maxlength="128" required></label>
+            <label>Camera password <input name="password" type="password" autocomplete="new-password" maxlength="128" required></label>
+          </fieldset>
+          <div class="actions">
+            <button id="camera-save" type="submit" class="primary" disabled>Save camera</button>
+            <button id="camera-test" type="button" disabled>Test connection</button>
+          </div>
+        </form>
+        <p id="camera-settings-status" class="muted" role="status"></p>
+      </section>
+      <section class="panel" aria-labelledby="timelapse-settings-title">
+        <div class="section-heading"><h2 id="timelapse-settings-title">Timelapse</h2></div>
+        <form id="timelapse-form">
+          <fieldset id="timelapse-fields" class="camera-fields" disabled>
+            <label class="setting-check"><input type="checkbox" name="timelapse"> Record print jobs automatically</label>
+            <label>Capture interval (seconds)<input name="interval" type="number" min="2" max="120" step="1" required></label>
+            <label>Playback frame rate (fps)<input name="fps" type="number" min="5" max="60" step="1" required></label>
+          </fieldset>
+          <button class="primary" type="submit" disabled>Save timelapse settings</button>
+        </form>
+        <p id="timelapse-settings-status" class="muted preferences-note" role="status"></p>
+      </section>
+      <section class="panel" aria-labelledby="server-settings-title">
+        <div class="section-heading"><h2 id="server-settings-title">Marlin WiFi Bridge server</h2></div>
+        <dl id="server-details" class="preferences-details"></dl>
+        <form id="server-form">
+          <fieldset id="server-fields" class="camera-fields" disabled>
+            <label>UART acknowledgement timeout (seconds)<input name="ack_seconds" type="number" min="2" max="30" step="1" required></label>
+          </fieldset>
+          <button class="primary" type="submit" disabled>Save server settings</button>
+        </form>
+        <p id="server-settings-status" class="muted preferences-note" role="status"></p>
+      </section>
+      <section class="panel" aria-labelledby="esp-settings-title">
+        <div class="section-heading"><h2 id="esp-settings-title">ESP3D bridge</h2><button id="esp-settings-refresh" type="button">Read settings</button></div>
+        <p id="esp-settings-status" class="muted" role="status">Read the settings the bridge exposes. Use ESP3D to change them.</p>
+        <p class="preferences-note"><a id="esp-settings-link" class="file-link" hidden target="_blank" rel="noopener noreferrer">Open ESP3D setup ↗</a></p>
+        <div id="esp-settings-details" class="esp-settings-details"></div>
+      </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

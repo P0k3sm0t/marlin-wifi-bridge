@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marlin WiFi Bridge video</title>
+  <link rel="stylesheet" href="/style.css?v=live-video">
+  <script src="/camera-player.js?v=1" defer></script>
+  <script src="/viewer.js?v=live-video" defer></script>
+</head>
+<body>
+  <main class="video-viewer">
+    <h1 id="viewer-title">Printer camera</h1>
+    <p id="viewer-status" class="muted" role="status">Opening video…</p>
+    <form id="viewer-login" class="actions" hidden>
+      <label>Access key <input name="key" type="password" autocomplete="off" required></label>
+      <button class="primary">Sign in</button>
+    </form>
+    <button id="viewer-retry" type="button" hidden>Retry</button>
+    <video id="viewer-live-video" aria-label="Live view of the printer" muted playsinline hidden></video>
+    <img id="viewer-camera" alt="Live view of the printer" hidden>
+    <video id="viewer-recording" controls playsinline preload="metadata" hidden></video>
+  </main>
+</body>
+</html>
