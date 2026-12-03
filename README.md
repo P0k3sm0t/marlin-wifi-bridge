@@ -2,7 +2,7 @@
 
 Run a Marlin 3D printer over your local network using an ESP32 UART bridge and a Python host. Upload G-code from a browser or OrcaSlicer, monitor the printer, and run jobs from the printer's SD card. Matching custom firmware adds compressed transfers, buffered live printing, and a separate ESP32 SD-card workflow.
 
-[Download the host and firmware](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.1) · [Wiring and SD setup](docs/hardware-and-firmware.md) · [Firmware and printer configuration](firmware/README.md)
+[Download the v0.1.2 host](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.2) · [Wiring and SD setup](docs/hardware-and-firmware.md) · [Firmware and printer configuration](firmware/README.md)
 
 ```text
 OrcaSlicer or browser  ->  Python host  ->  ESP32 over Wi-Fi  ->  Marlin over UART
@@ -44,7 +44,9 @@ For the included SKR 3 H723 and classic ESP32 pair, use the custom firmware and 
    ```
 
 2. In `config/printer.json`, set `listen` to the host computer's LAN IP and add `"key_file": "access-key.txt"`. Restart the host. If your firewall blocks access, allow the selected port from your local subnet. Keep the host and ESP32 on a trusted LAN.
-3. Add an OrcaSlicer physical printer using the **OctoPrint** host type. Enter `http://YOUR-HOST-IP:5055` as **Hostname or IP**, the same address with a trailing slash as **Device UI URL**, and the key as **API Key**. **Test** should connect to the host. Use **Upload** for a server copy and **Upload and Print** only after confirming compatible buffered firmware and safe G-code.
+3. Add an OrcaSlicer physical printer using the **OctoPrint** host type. Enter `http://YOUR-HOST-IP:5055` as **Hostname or IP**, the same address with a trailing slash as **Device UI URL**, and the key as **API Key**. **Test** should connect to the host.
+
+**Upload** saves the G-code on the host. With the custom SPAWN1 firmware and an idle printer, **Upload and Print** saves a server copy, uploads the G-code to the ESP32's microSD card, and starts the print after the upload succeeds. If the ESP32 reports that its card is unavailable, the host uses the Marlin printer SD card and starts printing after the binary transfer completes. That fallback requires the compatible Marlin firmware and a writable printer SD card. Check that the build plate is clear before choosing **Upload and Print**.
 
 The host LAN address goes into OrcaSlicer. The ESP32 LAN address goes into `bridge` in the host configuration. The API key belongs to the Python host.
 

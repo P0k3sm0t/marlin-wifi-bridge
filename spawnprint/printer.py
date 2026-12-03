@@ -688,17 +688,21 @@ class PrinterHost:
     def start_sd_print(self, path):
         with self.lock:
             self._idle()
-            file = self._find_sd_file(path)
-            actual = file["name"].strip("/")
-            if not any("File selected" in line for line in self.console.command(f"M23 /{actual}")):
-                raise ValueError("Marlin could not select that SD file")
-            self.job = dict(id=token_hex(8), name=actual, mode="sd_print", phase="running", size=file["size"] or 0,
-                            offset=0, started=monotonic(), error=None)
-            try:
-                self.console.command("M24")
-            except (OSError, RuntimeError, ValueError):
-                self.job = None
-                raise
+            self._start_sd_print(path)
+
+    def _start_sd_print(self, path, job_id=None):
+        file = self._find_sd_file(path)
+        actual = file["name"].strip("/")
+        if not any("File selected" in line for line in self.console.command(f"M23 /{actual}")):
+            raise ValueError("Marlin could not select that SD file")
+        previous = self.job
+        self.job = dict(id=job_id or token_hex(8), name=actual, mode="sd_print", phase="running",
+                        size=file["size"] or 0, offset=0, started=monotonic(), error=None)
+        try:
+            self.console.command("M24")
+        except (OSError, RuntimeError, ValueError):
+            self.job = previous
+            raise
 
     def delete_sd_file(self, path):
         with self.lock:
@@ -754,14 +758,24 @@ class PrinterHost:
             raise ValueError("Choose a nonempty G-code file")
         with self.lock:
             self._idle()
-            target = sd_name(path.name, (file["name"] for file in self._sd_files())) if mode == "sd" else None
-            self.job = dict(id=token_hex(8), name=path.name, mode=mode, phase="preparing", size=path.stat().st_size,
-                            offset=0, started=monotonic(), wifi_waits=0, wifi_wait_ms=0, error=None,
-                            sd_name=target)
-            self.cancel_event = Event() if mode == "live" else None
-            self.message = None
-            self.worker = Thread(target=self._send_file, args=(path, mode, target), daemon=True)
-            self.worker.start()
+            self._start_file_transfer(path, mode)
+
+    def _start_file_transfer(self, path, mode, *, print_after_upload=False):
+        target = sd_name(path.name, (file["name"] for file in self._sd_files())) if mode == "sd" else None
+        self.job = dict(id=token_hex(8), name=path.name, mode=mode, phase="preparing", size=path.stat().st_size,
+                        offset=0, started=monotonic(), wifi_waits=0, wifi_wait_ms=0, error=None, sd_name=target)
+        self.cancel_event = Event() if mode == "live" else None
+        self.message = None
+        self.worker = Thread(target=self._send_file, args=(path, mode, target, print_after_upload), daemon=True)
+        self.worker.start()
+
+    def start_uploaded_print(self, path):
+        with self.lock:
+            self._idle()
+            if self.esp_storage is not None and self.esp_storage.check_card():
+                self._start_esp_job("print", card_filename(path), path.stat().st_size, path)
+            else:
+                self._start_file_transfer(path, "sd", print_after_upload=True)
 
     def start_esp_print(self, path):
         with self.lock:
@@ -909,9 +923,10 @@ class PrinterHost:
                 self.job.update(phase="failed", error=str(error),
                                 elapsed=round(monotonic() - self.job["started"]))
 
-    def _send_file(self, path, mode, target):
+    def _send_file(self, path, mode, target, print_after_upload):
         problem = None
         cancelled = False
+        uploaded = False
         try:
             index = FileIndex(path) if mode == "live" else None
             with self.lock:
@@ -934,6 +949,7 @@ class PrinterHost:
             with self.lock:
                 self.transfer = transfer
             transfer.run(path, target)
+            uploaded = True
             if target and self.on_sd_uploaded is not None:
                 try:
                     self.on_sd_uploaded(target, path)
@@ -951,19 +967,37 @@ class PrinterHost:
                 self.job.pop("interaction", None)
                 self.position = None
             sleep(0.3)
+            reconnect_error = None
             try:
                 self.console.connect()
                 self.console.command("M105")
             except (OSError, ValueError, RuntimeError) as error:
-                self.message = f"Reconnect failed: {error}"
-            with self.lock:
-                job = self.job
-                job.update(phase="cancelled" if cancelled else "failed" if problem else "finished",
-                           elapsed=round(monotonic() - job["started"]), error=problem)
-                if not (cancelled or problem):
-                    job["offset"] = job["size"]
-                if mode == "live":
-                    self.fan = job.get("fan_live", job.get("fan")) if not (cancelled or problem) else None
+                reconnect_error = f"Reconnect failed: {error}"
+                self.message = reconnect_error
+            self._complete_transfer(mode, target, print_after_upload and uploaded, problem, cancelled, reconnect_error)
+
+    def _complete_transfer(self, mode, target, print_after_upload, problem, cancelled, reconnect_error):
+        with self.lock:
+            job = self.job
+            if print_after_upload and not (cancelled or problem):
+                try:
+                    if reconnect_error:
+                        raise RuntimeError(reconnect_error)
+                    if self.stopped.is_set():
+                        raise RuntimeError("Marlin WiFi Bridge stopped before starting the SD print")
+                    if not any("Not SD printing" in line for line in self.console.command("M27")):
+                        raise PrinterBusy("Marlin already has an active SD print")
+                    self._start_sd_print(target, job_id=job["id"])
+                except (OSError, ValueError, RuntimeError) as error:
+                    problem = f"Uploaded to printer SD, but could not start printing: {error}"
+                else:
+                    return
+            job.update(phase="cancelled" if cancelled else "failed" if problem else "finished",
+                       elapsed=round(monotonic() - job["started"]), error=problem)
+            if not (cancelled or problem):
+                job["offset"] = job["size"]
+            if mode == "live":
+                self.fan = job.get("fan_live", job.get("fan")) if not (cancelled or problem) else None
 
     def cancel(self):
         with self.lock:

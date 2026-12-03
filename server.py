@@ -63,12 +63,18 @@ class Files:
         return [self.entry(path) for path in sorted(self.root.rglob("*"))
                 if path.is_file() and not path.is_symlink() and is_gcode(path.name)]
 
-    def save(self, name, data):
+    def save(self, name, data, *, keep_both=False):
         file = self.path(name)
         if not data:
             raise ValueError("The upload is empty")
         with self.lock:
-            if file.exists():
+            if keep_both:
+                original = file
+                index = 2
+                while file.exists():
+                    file = original.with_name(f"{original.stem} ({index}){original.suffix}")
+                    index += 1
+            elif file.exists():
                 raise FileExistsError("A file with that name already exists")
             file.parent.mkdir(parents=True, exist_ok=True)
             with NamedTemporaryFile(dir=file.parent, delete=False) as spool:
@@ -440,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
     def read(self, path):
         if path == "/api/version":
             # Orca accepts an API version with no OctoPrint product identifier.
-            self.json({"api": "0.1", "server": "0.1.1"})
+            self.json({"api": "0.1", "server": "0.1.2"})
         elif path == "/api/state":
             state = self.app.state()
             if state["active"] and state["job"]["mode"] == "sd_print" and state["fan"] is None:
@@ -496,13 +502,13 @@ class Handler(BaseHTTPRequestHandler):
             fields, (name, contents) = self.form()
             print_now = fields.get("print", "false").lower() in ("true", "1")
             if print_now and self.server.firmware != "spawn1":
-                raise ValueError("Buffered live print requires the matching SPAWN1 firmware. Choose Upload to save a server copy.")
+                raise ValueError("Upload and Print requires the matching SPAWN1 firmware. Choose Upload to save a server copy.")
             folder = fields.get("path", "")
             relative = f"{folder}/{name}" if folder else name
-            file = self.files.save(relative, contents)
+            file = self.files.save(relative, contents, keep_both=print_now)
             record = self.files.entry(file)
             if print_now:
-                self.app.start(file, "live")
+                self.app.start_uploaded_print(file)
             self.json({"files": {"local": record}, "file": record, "done": True}, 201,
                       headers={"Location": record["refs"]["resource"]})
             return

@@ -35,6 +35,7 @@ class Bridge(StreamRequestHandler):
                     sent += raw
                     self.reply(f"SPAWN1 PROGRESS {sent} 0 0")
             elif fields[1] == "SD":
+                self.server.sd_target = fields[2]
                 size = int(fields[3])
                 self.reply("SPAWN1 READY 1024")
                 packed = bytearray()
@@ -42,6 +43,7 @@ class Bridge(StreamRequestHandler):
                     packed.extend(self.rfile.read(min(size - len(packed), 16384)))
                     self.reply(f"SPAWN1 PROGRESS {len(packed)} 0")
                 self.server.saved_sd = zlib.decompress(packed)
+                self.server.sd_files[self.server.sd_target] = len(self.server.saved_sd)
             self.reply("SPAWN1 DONE")
             return
 
@@ -55,10 +57,18 @@ class Bridge(StreamRequestHandler):
                 line = self.rfile.readline()
                 continue
             elif command == "M27":
-                self.reply("Not SD printing")
+                self.reply(f"SD printing byte 0/{self.server.sd_files[self.server.sd_selected]}"
+                           if self.server.sd_printing else "Not SD printing")
             elif command == "M20":
-                for reply in ("Begin file list", "TEST.GCO 400", "End file list"):
-                    self.reply(reply)
+                self.reply("Begin file list")
+                for name, size in self.server.sd_files.items():
+                    self.reply(f"{name} {size}")
+                self.reply("End file list")
+            elif command.startswith("M23 /") and command[5:] in self.server.sd_files:
+                self.server.sd_selected = command[5:]
+                self.reply("File selected")
+            elif command == "M24" and self.server.sd_selected is not None:
+                self.server.sd_printing = True
             elif command == "M420 V":
                 self.reply("Bilinear Leveling Grid:")
                 self.reply("0 +0.100 -0.100")
@@ -90,7 +100,8 @@ class CardBridge(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path == "/spawn-storage/status":
             if self.server.pending_climate:
                 identity, kind, value = self.server.pending_climate
@@ -100,19 +111,38 @@ class CardBridge(BaseHTTPRequestHandler):
                     self.server.report.update(fan=value, fan_reported=False)
             self.json_response(200, self.server.report)
         elif path == "/spawn-storage/files":
-            self.json_response(200, {"files": [{"name": self.name, "size": 100}]})
+            if parse_qs(url.query).get("rescan") == ["1"]:
+                self.server.card_rescans += 1
+            status = self.server.card_response
+            self.json_response(status, {"files": [{"name": name, "size": size}
+                                                   for name, size in self.server.card_files.items()]}
+                               if status == 200 else {"error": "ESP32 card unavailable"})
         else:
             self.json_response(404, {})
 
     def do_POST(self):
         url = urlsplit(self.path)
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
+        if self.headers.get("X-Spawn-Storage") == "1" and url.path == "/spawn-storage/upload":
+            boundary = self.headers["Content-Type"].split("boundary=", 1)[1].encode()
+            headers, payload = self.rfile.read(int(self.headers["Content-Length"])).split(b"\r\n\r\n", 1)
+            name = headers.split(b'filename="', 1)[1].split(b'"', 1)[0].decode()
+            payload = payload.removesuffix(b"\r\n--" + boundary + b"--\r\n")
+            if int(query["bytes"]) != len(payload) or name in self.server.card_files:
+                self.json_response(409, {"error": "Unexpected upload"})
+                return
+            self.server.uploads[name] = payload
+            self.server.card_files[name] = len(payload)
+            self.json_response(201, {"ok": True})
+            return
         if (url.path != "/spawn-storage/file" or self.headers.get("X-Spawn-Storage") != "1"
-                or query.get("name") != self.name):
+                or query.get("name") not in self.server.card_files):
             self.json_response(400, {"error": "Unexpected card request"})
             return
         if query.get("action") == "print":
-            self.server.report.update(phase="printing", kind="print", name=self.name, offset=20, controls=True)
+            name = query["name"]
+            self.server.print_requests.append(name)
+            self.server.report.update(phase="printing", kind="print", name=name, offset=0, controls=True)
         elif query.get("action") == "climate":
             change = (int(query["id"], 16), query["kind"], int(query["value"]))
             self.server.climate_requests.append(change)
@@ -129,6 +159,9 @@ class OrcaIntegrationTest(unittest.TestCase):
         self.bridge = start(ThreadingTCPServer(("127.0.0.1", 0), Bridge))
         self.bridge.executed, self.bridge.saved_sd = b"", b""
         self.bridge.current_x = 750
+        self.bridge.sd_files = {"TEST.GCO": 400}
+        self.bridge.sd_printing = False
+        self.bridge.sd_selected = None
         self.printer = PrinterHost(f"socket://127.0.0.1:{self.bridge.server_address[1]}")
         self.server = start(Server(("127.0.0.1", 0), Files(Path(self.temp.name)), self.printer,
                                    firmware="spawn1"))
@@ -183,9 +216,10 @@ class OrcaIntegrationTest(unittest.TestCase):
         self.assertTrue(all(title in page for title in (b"Marlin WiFi Bridge", b"Bed mesh", b"EEPROM", b"Terminal")))
         self.assertEqual(self.call("POST", "/api/connect")[0], 200)
         gcode = b";LAYER:0\nM73 P0 R1\n" + b"G4 P1\n" * 3000
-        code, saved = self.upload("Orca cube.gcode", gcode, "true")
+        code, saved = self.upload("Orca cube.gcode", gcode, "false")
         self.assertEqual(code, 201)
         self.assertEqual(saved["files"]["local"]["name"], "Orca cube.gcode")
+        self.assertEqual(self.call("POST", "/api/print", b'{"path":"Orca cube.gcode"}')[0], 200)
         job = self.finished()
         self.assertEqual(job["offset"], len(gcode))
         self.assertEqual(self.bridge.executed, gcode.removeprefix(b";LAYER:0\n"))
@@ -219,36 +253,96 @@ class OrcaIntegrationTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/sd/upload", b'{"path":"dry.gcode"}')[0], 400)
         self.assertEqual(self.bridge.executed, b"")
 
-    def test_esp_card_live_statistics_and_acknowledged_fan_change(self):
+    def start_card_simulator(self):
         card = start(ThreadingHTTPServer(("127.0.0.1", 0), CardBridge))
         self.addCleanup(card.server_close)
         self.addCleanup(card.shutdown)
         card.report = {"phase": "idle"}
         card.pending_climate = None
         card.climate_requests = []
+        card.card_response = 200
+        card.card_rescans = 0
+        card.card_files = {CardBridge.name: 100}
+        card.uploads = {}
+        card.print_requests = []
         self.server.bridge.host = f"127.0.0.1:{card.server_port}"
+        return card
 
-        def wait_state(matches):
-            until = monotonic() + 7
-            while monotonic() < until:
-                status, state = self.call("GET", "/api/state")
-                self.assertEqual(status, 200)
-                if matches(state):
-                    return state
-                sleep(0.1)
-            self.fail(f"Card state did not update: {state}")
+    def wait_state(self, matches):
+        until = monotonic() + 7
+        while monotonic() < until:
+            status, state = self.call("GET", "/api/state")
+            self.assertEqual(status, 200)
+            if matches(state):
+                return state
+            sleep(0.1)
+        self.fail(f"Card state did not update: {state}")
 
+    def test_orca_upload_and_print_uploads_to_esp32_card_first(self):
+        card = self.start_card_simulator()
         self.assertEqual(self.call("POST", "/api/connect")[0], 200)
-        wait_state(lambda state: state["esp_sd_available"])
+        gcode = b"G4 P1000\n"
+        self.assertEqual(self.upload("orca.gcode", b"G4 P1\n", "false")[0], 201)
+        self.assertEqual(card.uploads, {})
+        self.assertEqual(card.print_requests, [])
+        self.assertFalse(self.server.bridge.card_ready())
+
+        status, result = self.upload("orca.gcode", gcode, "true")
+        self.assertEqual(status, 201)
+        self.assertEqual(card.card_rescans, 1)
+        self.assertEqual(result["file"]["name"], "orca (2).gcode")
+        self.assertEqual((self.server.files.root / "orca.gcode").read_bytes(), b"G4 P1\n")
+        state = self.wait_state(lambda state: state["job"] and state["job"]["phase"] == "running")
+        self.assertEqual(state["job"]["mode"], "esp_card")
+        self.assertEqual(card.uploads, {card.print_requests[0]: gcode})
+        self.assertEqual(len(card.print_requests), 1)
+        self.assertEqual(self.bridge.saved_sd, b"")
+        self.assertEqual(self.bridge.executed, b"")
+        card.report.update(phase="finished")
+        self.wait_state(lambda state: state["job"]["phase"] == "finished")
+
+    def test_orca_upload_and_print_falls_back_to_marlin_sd_after_fresh_probe(self):
+        card = self.start_card_simulator()
+        self.assertEqual(self.call("POST", "/api/connect")[0], 200)
+        self.wait_state(lambda state: state["esp_sd_available"])
+        scans = card.card_rescans
+        card.card_response = 503
+        gcode = b"G4 P1000\n"
+        self.assertEqual(self.upload("orca.gcode", gcode, "true")[0], 201)
+        self.assertEqual(card.card_rescans, scans + 1)
+        state = self.wait_state(lambda state: state["job"] and state["job"]["mode"] == "sd_print")
+        self.assertTrue(self.bridge.sd_printing)
+        self.assertEqual(self.bridge.sd_selected, self.bridge.sd_target)
+        self.assertEqual(self.bridge.saved_sd, gcode)
+        self.assertEqual(state["job"]["size"], len(gcode))
+        self.assertEqual(card.uploads, {})
+        self.assertEqual(card.print_requests, [])
+        self.assertEqual(self.bridge.executed, b"")
+
+    def test_orca_upload_and_print_surfaces_a_busy_card(self):
+        card = self.start_card_simulator()
+        self.assertEqual(self.call("POST", "/api/connect")[0], 200)
+        card.card_response = 423
+        status, result = self.upload("orca.gcode", b"G4 P1000\n", "true")
+        self.assertEqual(status, 409)
+        self.assertEqual(result["error"], "ESP32 card unavailable")
+        self.assertIsNone(self.printer.state()["job"])
+        self.assertEqual(self.bridge.saved_sd, b"")
+        self.assertEqual(card.print_requests, [])
+
+    def test_esp_card_live_statistics_and_acknowledged_fan_change(self):
+        card = self.start_card_simulator()
+        self.assertEqual(self.call("POST", "/api/connect")[0], 200)
+        self.wait_state(lambda state: state["esp_sd_available"])
         self.assertEqual(self.call("POST", "/api/esp-sd/stored/print", json.dumps({"name": CardBridge.name}))[0], 200)
-        state = wait_state(lambda state: state["job"] and state["job"]["phase"] == "running")
+        state = self.wait_state(lambda state: state["job"] and state["job"]["phase"] == "running")
         self.assertFalse(state["connected"])
         self.assertFalse(state["job"]["telemetry_available"])
         self.assertIsNone(state["position"])
         card.report.update(telemetry=True, climate=True, offset=46, temperature="T:198.5 /205 B:57.0 /60",
                            temperature_age_ms=250, position="X:23.50 Y:18.25 Z:0.60 E:2.00",
                            position_age_ms=500, fan=42, fan_reported=True)
-        state = wait_state(lambda state: state["job"]["offset"] == 46)
+        state = self.wait_state(lambda state: state["job"]["offset"] == 46)
         self.assertTrue(state["job"]["climate_fresh"])
         self.assertTrue(state["job"]["climate_available"])
         self.assertEqual(state["temperatures"]["tool"], {"actual": 198.5, "target": 205.0})
@@ -257,15 +351,15 @@ class OrcaIntegrationTest(unittest.TestCase):
         self.assertEqual((state["fan"], state["fan_source"]), (42, "marlin"))
         self.assertEqual(self.call("POST", "/api/climate", b'{"kind":"F","value":64}')[0], 200)
         self.assertEqual([(kind, value) for _, kind, value in card.climate_requests], [("F", 64)])
-        state = wait_state(lambda state: state["fan"] == 64)
+        state = self.wait_state(lambda state: state["fan"] == 64)
         self.assertEqual(state["fan_source"], "acknowledged")
         card.report.update(interaction={"kind": "pause", "id": 1, "step": "waiting"})
-        state = wait_state(lambda state: state["job"].get("interaction") is not None)
+        state = self.wait_state(lambda state: state["job"].get("interaction") is not None)
         self.assertFalse(state["job"]["climate_available"])
         self.assertTrue(state["job"]["telemetry_available"])
         self.assertEqual(self.call("POST", "/api/climate", b'{"kind":"F","value":30}')[0], 409)
         card.report.update(phase="finished")
-        state = wait_state(lambda state: not state["active"])
+        state = self.wait_state(lambda state: not state["active"])
         self.assertEqual(state["job"]["phase"], "finished")
         self.assertEqual(state["job"]["offset"], 100)
 

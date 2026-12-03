@@ -119,11 +119,23 @@ class BridgeHTTP:
                 raise RuntimeError("The ESP32 returned an invalid card response")
             return data
 
-    def card_files(self):
+    def check_card(self):
+        try:
+            self.card_files(rescan=True)
+        except BridgeResponseError as error:
+            if error.status in (404, 503):
+                return False
+            raise
+        with self._probe_lock:
+            self._card_ready = True
+            self._next_probe = monotonic() + 8
+        return True
+
+    def card_files(self, *, rescan=False):
         connection = HTTPConnection(self.host, timeout=5)
         try:
             with self._storage_lock:
-                connection.request("GET", STORAGE_PREFIX + "/files")
+                connection.request("GET", STORAGE_PREFIX + ("/files?rescan=1" if rescan else "/files"))
                 listing = self._storage_response(connection, 200, limit=1024 * 1024)
         except BridgeResponseError as error:
             if error.status in (404, 503):

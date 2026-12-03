@@ -32,6 +32,8 @@ The [v0.1.1 firmware downloads](https://github.com/P0k3sm0t/marlin-wifi-bridge/r
 
 Update the host and ESP32 firmware together for live statistics and heater and fan controls during an ESP32 card print. The Marlin image and ESP32 partition layout are the same as in v0.1.0. Apply the OTA update while the printer and transfers are idle.
 
+The [v0.1.2 host](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.2) routes OrcaSlicer's **Upload and Print** through ESP32 microSD using the firmware from v0.1.1.
+
 ### ESP32 USB install and OTA update
 
 The custom ESP32 build targets a **classic ESP32-D0WD 4 MB** board with GPIO16/GPIO17 available. It uses Arduino ESP32 3.0.4, two 1.25 MiB OTA slots, UART2 at 500000 baud, and TCP port 8888 by default.
