@@ -1,9 +1,11 @@
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
 import json
 import struct
 import unittest
@@ -74,6 +76,51 @@ class Bridge(StreamRequestHandler):
 def start(server):
     Thread(target=server.serve_forever, daemon=True).start()
     return server
+
+
+class CardBridge(BaseHTTPRequestHandler):
+    name = "CARD.GCO"
+
+    def json_response(self, status, data):
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/spawn-storage/status":
+            if self.server.pending_climate:
+                identity, kind, value = self.server.pending_climate
+                self.server.pending_climate = None
+                self.server.report.update(climate_id=identity, climate_applied=True)
+                if kind == "F":
+                    self.server.report.update(fan=value, fan_reported=False)
+            self.json_response(200, self.server.report)
+        elif path == "/spawn-storage/files":
+            self.json_response(200, {"files": [{"name": self.name, "size": 100}]})
+        else:
+            self.json_response(404, {})
+
+    def do_POST(self):
+        url = urlsplit(self.path)
+        query = {key: values[0] for key, values in parse_qs(url.query).items()}
+        if (url.path != "/spawn-storage/file" or self.headers.get("X-Spawn-Storage") != "1"
+                or query.get("name") != self.name):
+            self.json_response(400, {"error": "Unexpected card request"})
+            return
+        if query.get("action") == "print":
+            self.server.report.update(phase="printing", kind="print", name=self.name, offset=20, controls=True)
+        elif query.get("action") == "climate":
+            change = (int(query["id"], 16), query["kind"], int(query["value"]))
+            self.server.climate_requests.append(change)
+            self.server.pending_climate = change
+        else:
+            self.json_response(400, {"error": "Unexpected card action"})
+            return
+        self.json_response(202, self.server.report)
 
 
 class OrcaIntegrationTest(unittest.TestCase):
@@ -171,6 +218,56 @@ class OrcaIntegrationTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/sd")[0], 200)
         self.assertEqual(self.call("POST", "/api/sd/upload", b'{"path":"dry.gcode"}')[0], 400)
         self.assertEqual(self.bridge.executed, b"")
+
+    def test_esp_card_live_statistics_and_acknowledged_fan_change(self):
+        card = start(ThreadingHTTPServer(("127.0.0.1", 0), CardBridge))
+        self.addCleanup(card.server_close)
+        self.addCleanup(card.shutdown)
+        card.report = {"phase": "idle"}
+        card.pending_climate = None
+        card.climate_requests = []
+        self.server.bridge.host = f"127.0.0.1:{card.server_port}"
+
+        def wait_state(matches):
+            until = monotonic() + 7
+            while monotonic() < until:
+                status, state = self.call("GET", "/api/state")
+                self.assertEqual(status, 200)
+                if matches(state):
+                    return state
+                sleep(0.1)
+            self.fail(f"Card state did not update: {state}")
+
+        self.assertEqual(self.call("POST", "/api/connect")[0], 200)
+        wait_state(lambda state: state["esp_sd_available"])
+        self.assertEqual(self.call("POST", "/api/esp-sd/stored/print", json.dumps({"name": CardBridge.name}))[0], 200)
+        state = wait_state(lambda state: state["job"] and state["job"]["phase"] == "running")
+        self.assertFalse(state["connected"])
+        self.assertFalse(state["job"]["telemetry_available"])
+        self.assertIsNone(state["position"])
+        card.report.update(telemetry=True, climate=True, offset=46, temperature="T:198.5 /205 B:57.0 /60",
+                           temperature_age_ms=250, position="X:23.50 Y:18.25 Z:0.60 E:2.00",
+                           position_age_ms=500, fan=42, fan_reported=True)
+        state = wait_state(lambda state: state["job"]["offset"] == 46)
+        self.assertTrue(state["job"]["climate_fresh"])
+        self.assertTrue(state["job"]["climate_available"])
+        self.assertEqual(state["temperatures"]["tool"], {"actual": 198.5, "target": 205.0})
+        self.assertEqual(state["temperatures"]["bed"], {"actual": 57.0, "target": 60.0})
+        self.assertEqual(state["position"], {"x": 23.5, "y": 18.25, "z": 0.6})
+        self.assertEqual((state["fan"], state["fan_source"]), (42, "marlin"))
+        self.assertEqual(self.call("POST", "/api/climate", b'{"kind":"F","value":64}')[0], 200)
+        self.assertEqual([(kind, value) for _, kind, value in card.climate_requests], [("F", 64)])
+        state = wait_state(lambda state: state["fan"] == 64)
+        self.assertEqual(state["fan_source"], "acknowledged")
+        card.report.update(interaction={"kind": "pause", "id": 1, "step": "waiting"})
+        state = wait_state(lambda state: state["job"].get("interaction") is not None)
+        self.assertFalse(state["job"]["climate_available"])
+        self.assertTrue(state["job"]["telemetry_available"])
+        self.assertEqual(self.call("POST", "/api/climate", b'{"kind":"F","value":30}')[0], 409)
+        card.report.update(phase="finished")
+        state = wait_state(lambda state: not state["active"])
+        self.assertEqual(state["job"]["phase"], "finished")
+        self.assertEqual(state["job"]["offset"], 100)
 
     def test_lan_api_key_and_device_tab_session(self):
         key = "test-key-used-only-in-this-simulated-bridge"

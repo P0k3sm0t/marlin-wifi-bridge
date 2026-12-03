@@ -2,7 +2,7 @@
 
 Run a Marlin 3D printer over your local network using an ESP32 UART bridge and a Python host. Upload G-code from a browser or OrcaSlicer, monitor the printer, and run jobs from the printer's SD card. Matching custom firmware adds compressed transfers, buffered live printing, and a separate ESP32 SD-card workflow.
 
-[Download the host and firmware](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.0) · [Wiring and SD setup](docs/hardware-and-firmware.md) · [Firmware and printer configuration](firmware/README.md)
+[Download the host and firmware](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.1) · [Wiring and SD setup](docs/hardware-and-firmware.md) · [Firmware and printer configuration](firmware/README.md)
 
 ```text
 OrcaSlicer or browser  ->  Python host  ->  ESP32 over Wi-Fi  ->  Marlin over UART
@@ -51,7 +51,7 @@ The host LAN address goes into OrcaSlicer. The ESP32 LAN address goes into `brid
 ## Printing and settings
 
 - **Printer SD** uses the card read by Marlin. Copy a file from a computer or use **Binary to SD** with the matching firmware pair. Use **Print from SD** to start a deliberate print.
-- **ESP32 SD** uses a reader connected to the ESP32. The compatible storage firmware can write the file to this card and stream its commands over UART when you choose **Print**.
+- **ESP32 SD** uses a reader connected to the ESP32. The compatible storage firmware can write the file to this card and stream its commands over UART when you choose **Print**. With the v0.1.1 host and ESP32 build, the dashboard shows live hotend and bed temperatures, XYZ position, part fan speed, and print progress during that job.
 - **Live print** compresses batches of G-code for the ESP32, which controls the serial flow to Marlin. Read the [compression guide](docs/compression.md) for requirements and transfer differences.
 - **Settings** includes ESP3D settings display, Marlin EEPROM reads and writes, and bilinear mesh controls. Keep your own board configuration, heater protections and motion limits. Use Z align only on a configured multi-Z printer with a supported probe and Marlin `G34`.
 - **Camera** and **Timelapse** optionally use FFmpeg from your PATH or `--ffmpeg`. Enter a trusted local camera's address and credentials in **Settings**. Keep the resulting data directory private.

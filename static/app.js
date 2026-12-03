@@ -237,7 +237,7 @@ function render(current) {
     ];
     el("job-stats").replaceChildren(...stats.map(pair => metric(...pair)));
     const espOwnsPrinter = current.active && !current.connected;
-    const liveClimate = espOwnsPrinter && job?.climate_available;
+    const liveClimate = espOwnsPrinter && (job?.climate_available || (espJob && job?.telemetry_available));
     const fresh = liveClimate && job.climate_fresh;
     el("temperature-note").textContent = liveClimate ? (fresh ? "Live from Marlin" : "Waiting for live readings") :
         espOwnsPrinter || (espJob && current.active) ? "Last measured before transfer" : "";
@@ -247,7 +247,7 @@ function render(current) {
         return metric(name, t && (!liveClimate || fresh) ? t.actual.toFixed(1) + " °C" : "—", target != null ? "Target " + target + " °C" : "");
     });
     const fan = (espOwnsPrinter ? (job?.fan_live ?? job?.fan) : null) ?? current.fan;
-    const fanStatus = cardPrint && current.active ? {
+    const fanStatus = (cardPrint || (espJob && job?.telemetry_available)) && current.active ? {
         marlin: "Reported by Marlin", gcode: "Estimated from G-code", acknowledged: "Accepted by Marlin"
     }[current.fan_source] ?? "Waiting for fan status" : job?.fan_live_source === "marlin" && current.active ? "Reported by Marlin" : "";
     el("temperature").replaceChildren(...temperatures, metric("Part fan target", fan == null ? "—" : fan + "%", fanStatus));

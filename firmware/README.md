@@ -28,7 +28,9 @@ The upstream commit is `83baa7ddeea4cbd59a9e8c7ff25347042573a8a5`. For a fresh b
 
 ## Custom compression and ESP32 storage
 
-The [v0.1.0 firmware downloads](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.0) include the matching ESP3D 3.1.3 and Marlin builds, their corresponding source, and SHA-256 checksums. Use `firmware: "spawn1"` in the host's printer configuration to enable the compressed transfer controls.
+The [v0.1.1 firmware downloads](https://github.com/P0k3sm0t/marlin-wifi-bridge/releases/tag/v0.1.1) include the matching custom ESP3D 3.1.3 and Marlin builds, their corresponding source, and SHA-256 checksums. Use `firmware: "spawn1"` in the host's printer configuration to enable the compressed transfer controls.
+
+Update the host and ESP32 firmware together for live statistics and heater and fan controls during an ESP32 card print. The Marlin image and ESP32 partition layout are the same as in v0.1.0. Apply the OTA update while the printer and transfers are idle.
 
 ### ESP32 USB install and OTA update
 

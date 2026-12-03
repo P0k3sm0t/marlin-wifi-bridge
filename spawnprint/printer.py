@@ -305,6 +305,10 @@ class PrinterHost:
                     job["climate_available"] = job["print_controls"] and self.sd_prompt is None
                     if self.sd_prompt:
                         job["interaction"] = self.sd_prompt.status()
+                elif job["mode"] == "esp_card":
+                    job["climate_available"] = (job["phase"] == "running" and
+                                                not job.get("interaction") and job.get("climate_available") is True)
+                    job["climate_fresh"] = time() - job.pop("climate_time", 0) < 10
                 elif job["mode"] == "live":
                     job["climate_available"] = (job["phase"] in ("preparing", "running") and
                                                 self.transfer is not None and self.transfer.climate_supported)
@@ -387,11 +391,19 @@ class PrinterHost:
                 if kind == "F" and all(reported_part_fan(item) is None for item in reply):
                     self.fan, self.fan_source = value, "acknowledged"
                 return
-            if (self.job["mode"] != "live" or self.job["phase"] not in ("preparing", "running") or
-                    self.transfer is None or not self.transfer.climate_supported):
+            if (self.job["mode"] == "esp_card" and self.job["phase"] == "running"
+                    and self.job.get("climate_available") and not self.job.get("interaction")):
+                card_name = self.job["card_name"]
+            elif (self.job["mode"] == "live" and self.job["phase"] in ("preparing", "running") and
+                    self.transfer is not None and self.transfer.climate_supported):
+                card_name = None
+                transfer = self.transfer
+            else:
                 raise PrinterBusy("Live heater and fan controls are unavailable for this job")
-            transfer = self.transfer
-        transfer.set_climate(kind, value)
+        if card_name is not None:
+            self.esp_storage.set_card_climate(card_name, kind, value)
+        else:
+            transfer.set_climate(kind, value)
 
     def cooldown(self):
         with self.lock:
@@ -431,6 +443,28 @@ class PrinterHost:
         with self.lock:
             self.job["interaction"] = interaction
 
+    def _receive_card_report(self, report):
+        self.job.update(print_controls=report.get("controls") is True, interaction=report.get("interaction"),
+                        climate_available=report.get("climate") is True, telemetry_available=report.get("telemetry") is True)
+        reply, age = report.get("temperature"), report.get("temperature_age_ms")
+        if isinstance(reply, str) and type(age) is int and 0 <= age < 10000:
+            try:
+                measurements = temperatures(reply)
+            except ValueError:
+                measurements = {}
+            if {"tool", "bed"} <= measurements.keys():
+                self.readings.update(measurements)
+                self.read_at = time() - age / 1000
+                self.job["climate_time"] = self.read_at
+        reply, age = report.get("position"), report.get("position_age_ms")
+        if isinstance(reply, str) and type(age) is int and 0 <= age < 12000:
+            if position := reported_position(reply):
+                self.position = (monotonic() - age / 1000, position)
+        fan = report.get("fan")
+        if type(fan) is int and 0 <= fan <= 100:
+            self.fan = fan
+            self.fan_source = "marlin" if report.get("fan_reported") is True else "acknowledged"
+
     def print_control(self, action, prompt=None):
         if action not in ("pause", "color", "start"):
             raise ValueError("Choose Pause, Color Change, or Start")
@@ -460,7 +494,7 @@ class PrinterHost:
             if self.job["mode"] == "esp_card" and self.job.get("print_controls"):
                 report = self.esp_storage.card_action(action, self.job["card_name"],
                                                     prompt=prompt if action == "start" else None)
-                self.job["interaction"] = report.get("interaction")
+                self._receive_card_report(report)
                 return
             if self.job["mode"] != "live" or not self.transfer or not self.transfer.job_controls_supported:
                 raise PrinterBusy("Print controls are unavailable for this job")
@@ -823,6 +857,7 @@ class PrinterHost:
             with self.lock:
                 self.console.close()
                 self.fan = self.fan_source = None
+                self.position = None
                 self.job.update(card_phase="starting", offset=0)
             confirming_until = None
             try:
@@ -852,11 +887,11 @@ class PrinterHost:
                             if action == "copy":
                                 self.job.update(sd_name=report.get("target") or None, retries=report.get("retries", 0))
                             elif phase == "running":
-                                self.job.update(print_controls=report.get("controls") is True,
-                                                interaction=report.get("interaction"))
+                                self._receive_card_report(report)
                                 self._observe_print_progress(offset, size)
                             else:
-                                self.job.update(print_controls=False, interaction=None)
+                                self.job.update(print_controls=False, interaction=None,
+                                                climate_available=False, telemetry_available=False)
                         self.message = None
                         if not self._active():
                             self.job["elapsed"] = round(monotonic() - self.job["started"])

@@ -3,7 +3,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from secrets import token_hex
 from threading import Lock, Thread
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import quote, urlencode, urlsplit
 import json
 import re
@@ -28,6 +28,7 @@ class BridgeHTTP:
         self.card_job = None
         self._probe_lock = Lock()
         self._storage_lock = Lock()
+        self._climate_lock = Lock()
         self._next_probe = 0
         self._probing = False
         self._card_ready = False
@@ -211,7 +212,7 @@ class BridgeHTTP:
         finally:
             connection.close()
 
-    def card_action(self, action, name, *, kind=None, prompt=None):
+    def card_action(self, action, name, *, kind=None, prompt=None, climate=None):
         if action == "cancel":
             job = self.storage_job()
             if (job.get("name") != name or job.get("kind") != kind
@@ -220,6 +221,9 @@ class BridgeHTTP:
         request = {"action": action, "name": name}
         if prompt is not None:
             request["prompt"] = prompt
+        if climate is not None:
+            control, value, identity = climate
+            request.update(kind=control, value=value, id=f"{identity:08x}")
         query = urlencode(request)
         connection = HTTPConnection(self.host, timeout=4)
         try:
@@ -229,6 +233,23 @@ class BridgeHTTP:
             raise RuntimeError("Could not confirm the ESP32 card request") from error
         finally:
             connection.close()
+
+    def set_card_climate(self, name, kind, value):
+        with self._climate_lock:
+            identity = int(token_hex(4), 16) or 1
+            report = self.card_action("climate", name, climate=(kind, value, identity))
+            deadline = monotonic() + 11
+            while True:
+                if report.get("name") == name and report.get("climate_id") == identity:
+                    if report.get("climate_applied") is True:
+                        return
+                    raise RuntimeError("Marlin did not apply the heater or fan change")
+                if report.get("name") != name or report.get("phase") != "printing":
+                    raise RuntimeError("The ESP32 card print ended before confirming the setting")
+                if monotonic() >= deadline:
+                    raise RuntimeError("The ESP32 did not confirm the heater or fan change")
+                sleep(0.35)
+                report = self.storage_job()
 
     def storage_job(self):
         return self.read(STORAGE_PREFIX + "/status")

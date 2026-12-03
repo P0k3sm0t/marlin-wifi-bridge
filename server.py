@@ -440,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
     def read(self, path):
         if path == "/api/version":
             # Orca accepts an API version with no OctoPrint product identifier.
-            self.json({"api": "0.1", "server": "0.1.0"})
+            self.json({"api": "0.1", "server": "0.1.1"})
         elif path == "/api/state":
             state = self.app.state()
             if state["active"] and state["job"]["mode"] == "sd_print" and state["fan"] is None:
